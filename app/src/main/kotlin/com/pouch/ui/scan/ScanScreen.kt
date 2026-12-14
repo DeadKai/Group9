@@ -12,7 +12,9 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.runtime.key
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
@@ -159,31 +161,35 @@ private fun ChooseSource(
     onGallery: () -> Unit,
     onManual: () -> Unit,
 ) {
-    Column(
-        modifier
-            .fillMaxSize()
-            .padding(20.dp),
-        verticalArrangement = Arrangement.Center,
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Text("Add a receipt", style = MaterialTheme.typography.titleLarge)
-        Spacer(Modifier.height(8.dp))
-        Text(
-            "Take a photo and we'll read the total for you.",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center,
-        )
-        Spacer(Modifier.height(32.dp))
-        Button(onClick = onCamera, modifier = Modifier
-            .fillMaxWidth()
-            .height(48.dp)) { Text("Take photo") }
-        Spacer(Modifier.height(12.dp))
-        OutlinedButton(onClick = onGallery, modifier = Modifier
-            .fillMaxWidth()
-            .height(48.dp)) { Text("Choose from gallery") }
-        Spacer(Modifier.height(12.dp))
-        TextButton(onClick = onManual) { Text("Enter manually") }
+    BoxWithConstraints(modifier.fillMaxSize()) {
+        Column(
+            Modifier
+                .verticalScroll(rememberScrollState())
+                .heightIn(min = maxHeight)
+                .fillMaxWidth()
+                .padding(20.dp),
+            verticalArrangement = Arrangement.Center,
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Text("Add a receipt", style = MaterialTheme.typography.titleLarge)
+            Spacer(Modifier.height(8.dp))
+            Text(
+                "Take a photo and we'll read the total for you.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+            )
+            Spacer(Modifier.height(32.dp))
+            Button(onClick = onCamera, modifier = Modifier
+                .fillMaxWidth()
+                .height(48.dp)) { Text("Take photo") }
+            Spacer(Modifier.height(12.dp))
+            OutlinedButton(onClick = onGallery, modifier = Modifier
+                .fillMaxWidth()
+                .height(48.dp)) { Text("Choose from gallery") }
+            Spacer(Modifier.height(12.dp))
+            TextButton(onClick = onManual) { Text("Enter manually") }
+        }
     }
 }
 

@@ -44,10 +44,11 @@ class GroupViewModel(
 ) : ViewModel() {
 
     val state: StateFlow<UiState<GroupDetails>> = repository.observeGroup(groupId)
-        .map<Group?, UiState<GroupDetails>> { group ->
-            if (group == null) {
+        .map<Group?, UiState<GroupDetails>> { stored ->
+            if (stored == null) {
                 UiState.Error("This group no longer exists")
             } else {
+                val group = stored.copy(receipts = stored.receipts.sortedByDescending { it.createdAt })
                 val balances = SplitCalculator.balances(group.members, group.receipts)
                 UiState.Success(GroupDetails(group, balances, SplitCalculator.settlements(balances), repository.canManage(group)))
             }

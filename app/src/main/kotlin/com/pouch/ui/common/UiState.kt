@@ -8,9 +8,14 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.pouch.AppContainer
 import com.pouch.PouchApp
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.retryWhen
+import kotlinx.coroutines.flow.update
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Duration.Companion.milliseconds
 
@@ -34,6 +39,16 @@ fun <T> Flow<UiState<T>>.showErrorAndRetry(message: String): Flow<UiState<T>> =
         delay(minOf(30_000L, 1_000L shl attempt.coerceAtMost(5).toInt()).milliseconds)
         true
     }
+
+class Reloader {
+    private val attempts = MutableStateFlow(0)
+
+    fun reload() = attempts.update { it + 1 }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun <T> load(source: () -> Flow<UiState<T>>): Flow<UiState<T>> =
+        attempts.flatMapLatest { source().onStart { emit(UiState.Loading) } }
+}
 
 /**
  * Creates a ViewModel with access to the app's shared objects ([AppContainer]).

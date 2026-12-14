@@ -24,7 +24,8 @@ data class ProfileUiState(
     val searchFailed: Boolean = false,
     val requestUsers: Map<String, User> = emptyMap(),
     val busy: Boolean = false,
-    val message: String? = null
+    val message: String? = null,
+    val loadError: String? = null,
 )
 
 class ProfileViewModel(
@@ -44,40 +45,44 @@ class ProfileViewModel(
     }
 
     fun refresh() {
-        viewModelScope.launch {
-            change { it.copy(loading = true) }
-            try {
-                val profile = users.ensureProfile()
-                val friends = friendsRepo.friends()
-                val incoming = friendsRepo.incomingRequests()
-                val outgoing = friendsRepo.outgoingRequests()
+        viewModelScope.launch { load() }
+    }
 
-                val ids = (incoming + outgoing)
-                    .flatMap { listOf(it.senderId, it.receiverId) }
-                    .filter { it != profile.uid }
-                    .distinct()
+    private suspend fun load() {
+        change { it.copy(loading = true, loadError = null) }
+        try {
+            val profile = users.ensureProfile()
+            val friends = friendsRepo.friends()
+            val incoming = friendsRepo.incomingRequests()
+            val outgoing = friendsRepo.outgoingRequests()
 
-                val requestUsers = ids.mapNotNull { id ->
-                    users.getUser(id)?.let { id to it }
-                }.toMap()
+            val ids = (incoming + outgoing)
+                .flatMap { listOf(it.senderId, it.receiverId) }
+                .filter { it != profile.uid }
+                .distinct()
 
-                change {
-                    it.copy(
-                        loading = false,
-                        profile = profile,
-                        friends = friends,
-                        incoming = incoming,
-                        outgoing = outgoing,
-                        requestUsers = requestUsers
-                    )
-                }
-            } catch (e: Exception) {
-                change {
-                    it.copy(
-                        loading = false,
-                        message = e.localizedMessage ?: "Could not load profile"
-                    )
-                }
+            val requestUsers = ids.mapNotNull { id ->
+                users.getUser(id)?.let { id to it }
+            }.toMap()
+
+            change {
+                it.copy(
+                    loading = false,
+                    loadError = null,
+                    profile = profile,
+                    friends = friends,
+                    incoming = incoming,
+                    outgoing = outgoing,
+                    requestUsers = requestUsers
+                )
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            val text = e.localizedMessage ?: "Could not load profile"
+            change {
+                if (it.profile == null) it.copy(loading = false, loadError = text)
+                else it.copy(loading = false, message = text)
             }
         }
     }
@@ -87,7 +92,9 @@ class ProfileViewModel(
             change { it.copy(busy = true, message = null) }
             try {
                 action()
-                refresh()
+                load()
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 change {
                     it.copy(message = e.localizedMessage ?: "Operation failed")

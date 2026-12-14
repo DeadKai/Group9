@@ -96,7 +96,6 @@ class UserRepository(
         return getUser(ownerUid)
     }
 
-    /** Lower-cased email used as the document ID; null if it can't be one (e.g. contains '/'). */
     private fun emailKey(email: String): String? =
         email.trim().lowercase().takeIf { it.isNotEmpty() && '/' !in it }
 }

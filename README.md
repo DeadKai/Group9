@@ -10,6 +10,19 @@ A group expense tracker for Android. Scan a receipt, split it between friends, a
 - Erik Reinart
 - Jaagup Sass
 
+## Build
+
+Requirements: Android Studio with the Android SDK, and an Android 7.0+ (API 24) phone or emulator.
+
+1. Clone the repository and open the `Group9` folder in Android Studio.
+2. Run the `app` configuration, or build from the command line:
+
+```
+./gradlew testDebugUnitTest     # run unit tests
+./gradlew assembleDebug         # debug APK   -> app/build/outputs/apk/debug/
+./gradlew assembleRelease       # release APK -> app/build/outputs/apk/release/
+```
+
 ## Project Structure
 
 ```

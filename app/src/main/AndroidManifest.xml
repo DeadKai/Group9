@@ -4,6 +4,7 @@
 
     <!-- No permissions needed: the photo is taken by the phone's own camera app and the
          gallery uses the system photo picker. All data is stored on the phone. -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 
     <application
         android:name=".PouchApp"

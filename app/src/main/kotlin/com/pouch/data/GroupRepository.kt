@@ -2,7 +2,9 @@ package com.pouch.data
 
 import com.google.android.gms.tasks.Task
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.Source
 import com.pouch.domain.Group
 import com.pouch.domain.Member
 import com.pouch.domain.Receipt
@@ -31,6 +33,14 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.doubleOrNull
+import kotlinx.serialization.json.longOrNull
 import java.io.File
 import java.util.UUID
 import kotlin.time.Duration.Companion.milliseconds
@@ -178,60 +188,52 @@ class GroupRepository(
         )
     }
 
-    suspend fun addReceipt(groupId: String, title: String, totalCents: Long, payments: List<MemberAmount>, shares: List<MemberAmount>, splitMode: SplitMode, items: List<ReceiptItem> = emptyList()) = updateGroup(groupId) { group ->
+    suspend fun addReceipt(groupId: String, title: String, totalCents: Long, payments: List<MemberAmount>, shares: List<MemberAmount>, splitMode: SplitMode, items: List<ReceiptItem> = emptyList()): Boolean {
+        fun build(group: Group): Receipt {
+    require(title.isNotBlank() && title.length <= 60) {
+        "Enter a valid receipt title"
+    }
 
-        require(title.isNotBlank() && title.length <= 60) {
-            "Enter a valid receipt title"
-        }
+    val amountError = amountCentsValidationError(totalCents)
 
-        val amountError = amountCentsValidationError(totalCents)
+    require(amountError == null) {
+        amountError.orEmpty()
+    }
 
-        require(amountError == null) {
-            amountError.orEmpty()
-        }
+            val memberIds = group.members.map { it.id }.toSet()
 
-        val memberIds = group.members.map { it.id }.toSet()
+            fun valid(entries: List<MemberAmount>): Boolean =
+                entries.isNotEmpty() &&
+                        entries.all {
+                            it.memberId in memberIds &&
+                                    it.amountCents >= 0
+                        } &&
+                        entries.map { it.memberId }.distinct().size ==
+                        entries.size &&
+                        entries.sumOf { it.amountCents } == totalCents
+          
+             require(payments.all {
+                it.amountCents in 0L..MAX_AMOUNT_CENTS
+             }) {
+               "Payment amounts must be between €0 and €10,000.00"
+            }
 
-        fun valid(entries: List<MemberAmount>): Boolean =
-            entries.isNotEmpty() &&
-                    entries.all {
-                        it.memberId in memberIds &&
-                                it.amountCents in 0L..MAX_AMOUNT_CENTS
-                    } &&
-                    entries.map { it.memberId }.distinct().size ==
-                    entries.size &&
-                    entries.sumOf { it.amountCents } == totalCents
+             require(shares.all {
+                it.amountCents in 0L..MAX_AMOUNT_CENTS
+            }) {
+                "Share amounts must be between €0 and €10,000.00"
+            }
 
-        require(payments.all {
-            it.amountCents in 0L..MAX_AMOUNT_CENTS
-        }) {
-            "Payment amounts must be between €0 and €10,000.00"
-        }
+             require(payments.sumOf { it.amountCents } <= MAX_AMOUNT_CENTS) {
+                "Payments cannot exceed €10,000.00"
+            }
 
-        require(shares.all {
-            it.amountCents in 0L..MAX_AMOUNT_CENTS
-        }) {
-            "Share amounts must be between €0 and €10,000.00"
-        }
+             require(shares.sumOf { it.amountCents } <= MAX_AMOUNT_CENTS) {
+                "Shares cannot exceed €10,000.00"
+            }
 
-        require(payments.sumOf { it.amountCents } <= MAX_AMOUNT_CENTS) {
-            "Payments cannot exceed €10,000.00"
-        }
-
-        require(shares.sumOf { it.amountCents } <= MAX_AMOUNT_CENTS) {
-            "Shares cannot exceed €10,000.00"
-        }
-
-        require(valid(payments)) {
-            "Payments must add up to the receipt total"
-        }
-
-        require(valid(shares)) {
-            "Shares must add up to the receipt total"
-        }
-        if (splitMode == SplitMode.BY_ITEM) {
-            require(items.isNotEmpty()) {
-                "Add at least one item"
+            require(valid(payments)) {
+                "Payments must add up to the receipt total"
             }
             require(items.all {
                 it.totalCents in 1L..MAX_AMOUNT_CENTS
@@ -243,53 +245,74 @@ class GroupRepository(
                 "Combined item total cannot exceed €10,000.00"
             }
 
-            require(items.all { item ->
-                item.name.isNotBlank() &&
-                        item.totalCents in 1L..MAX_AMOUNT_CENTS &&
-                        item.assignedMemberIds.isNotEmpty() &&
-                        item.assignedMemberIds.distinct().size ==
-                        item.assignedMemberIds.size &&
-                        item.assignedMemberIds.all { it in memberIds }
-            }) {
-                "Each item must have a name, price and members"
+            require(valid(shares)) {
+                "Shares must add up to the receipt total"
+            }
+            if (splitMode == SplitMode.BY_ITEM) {
+                require(items.isNotEmpty()) {
+                    "Add at least one item"
+                }
+
+                require(items.all { item ->
+                    item.name.isNotBlank() &&
+                            item.totalCents > 0L &&
+                            item.assignedMemberIds.isNotEmpty() &&
+                            item.assignedMemberIds.distinct().size ==
+                            item.assignedMemberIds.size &&
+                            item.assignedMemberIds.all { it in memberIds }
+                }) {
+                    "Each item must have a name, price and members"
+                }
+
+                require(SplitCalculator.itemTotal(items) == totalCents) {
+                    "Item prices must equal the receipt total"
+                }
+
+                val expectedShares =
+                    SplitCalculator.itemShares(items, group.members)
+
+                require(expectedShares.all { (id, amount) ->
+                    (shares.find { it.memberId == id }?.amountCents ?: 0L) == amount
+                }) {
+                    "Item shares must match the receipt total"
+                }
             }
 
-            require(SplitCalculator.itemTotal(items) == totalCents) {
-                "Item prices must equal the receipt total"
-            }
-
-            val expectedShares =
-                SplitCalculator.itemShares(items, group.members)
-
-            require(expectedShares.all { (id, amount) ->
-                (shares.find { it.memberId == id }?.amountCents ?: 0L) == amount
-            }) {
-                "Item shares must match the receipt total"
-            }
+            return Receipt(
+                id = newId(),
+                groupId = groupId,
+                title = title.trim(),
+                totalCents = totalCents,
+                paidByMemberId = payments.first {
+                    it.amountCents > 0
+                }.memberId,
+                createdAt = System.currentTimeMillis(),
+                payments = payments.filter { it.amountCents > 0 },
+                shares = shares.filter { it.amountCents > 0 },
+                splitMode = splitMode,
+                items = if (splitMode == SplitMode.BY_ITEM) {
+                    items
+                } else {
+                    emptyList()
+                }
+            )
         }
 
-        val receipt = Receipt(
-            id = newId(),
-            groupId = groupId,
-            title = title.trim(),
-            totalCents = totalCents,
-            paidByMemberId = payments.first {
-                it.amountCents > 0
-            }.memberId,
-            createdAt = System.currentTimeMillis(),
-            payments = payments.filter { it.amountCents > 0 },
-            shares = shares.filter { it.amountCents > 0 },
-            splitMode = splitMode,
-            items = if (splitMode == SplitMode.BY_ITEM) {
-                items
-            } else {
-                emptyList()
-            }
-        )
-        group.copy(
-            receipts = listOf(receipt) + group.receipts
-        )
+        try {
+            updateGroup(groupId) { group -> group.copy(receipts = listOf(build(group)) + group.receipts) }
+            return false
+        } catch (offline: OfflineException) {
+            val ref = groupsCollection.document(groupId)
+            val cached = try {
+                ref.get(Source.CACHE).await().toObject(Group::class.java)
+            } catch (notCached: FirebaseFirestoreException) {
+                null
+            } ?: throw offline
+            ref.update("receipts", FieldValue.arrayUnion(build(cached).toFirestoreMap())).awaitOrQueued()
+            return true
+        }
     }
+
 
     suspend fun deleteReceipt(groupId: String, receiptId: String) = updateGroup(groupId) { group ->
         group.copy(receipts = group.receipts.filterNot { it.id == receiptId })
@@ -455,10 +478,7 @@ class GroupRepository(
                 Unit
             }.await()
         } catch (e: FirebaseFirestoreException) {
-            // Transactions need the server, so they fail straight away without a connection.
-            if (e.code == FirebaseFirestoreException.Code.UNAVAILABLE) {
-                throw IllegalStateException(OFFLINE_MESSAGE, e)
-            }
+            if (e.code == FirebaseFirestoreException.Code.UNAVAILABLE) throw OfflineException(e)
             throw e
         }
     }
@@ -466,9 +486,19 @@ class GroupRepository(
         withTimeoutOrNull(SERVER_WAIT_MS.milliseconds) { await() }
     }
 
+    private fun Receipt.toFirestoreMap(): Any? =
+        firestoreJson.encodeToJsonElement(Receipt.serializer(), this).toPlainValue()
+
+    private fun JsonElement.toPlainValue(): Any? = when (this) {
+        is JsonNull -> null
+        is JsonPrimitive -> if (isString) content else booleanOrNull ?: longOrNull ?: doubleOrNull
+        is JsonArray -> map { it.toPlainValue() }
+        is JsonObject -> mapValues { it.value.toPlainValue() }
+    }
+
     private companion object {
         const val SERVER_WAIT_MS = 5_000L
-        const val OFFLINE_MESSAGE = "You're offline. Connect to the internet and try again."
+        val firestoreJson = Json { encodeDefaults = true; explicitNulls = true }
     }
 
     private suspend fun ensureLoaded() = withContext(Dispatchers.IO) {
@@ -499,3 +529,6 @@ class GroupRepository(
         }
     }
 }
+
+class OfflineException(cause: Throwable) :
+    IllegalStateException("You're offline. Connect to the internet and try again.", cause)
