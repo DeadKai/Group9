@@ -1,22 +1,39 @@
 package com.pouch.data
 
+import android.util.Log
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.firestore.FirebaseFirestore
 import com.pouch.domain.User
 import kotlinx.coroutines.tasks.await
+import kotlin.coroutines.cancellation.CancellationException
 
 class UserRepository(
     private val auth: FirebaseAuth = FirebaseAuth.getInstance(),
     private val db: FirebaseFirestore = FirebaseFirestore.getInstance()
 ) {
     private val users = db.collection("users")
+    private val emails = db.collection("emails")
 
     fun currentUid(): String =
         auth.currentUser?.uid ?: error("Please log in first")
-
-    /** Creates the searchable profile or brings its email in sync with Firebase Auth. */
     suspend fun ensureProfile(firebaseUser: FirebaseUser = auth.currentUser ?: error("Not logged in")): User {
+        val profile = syncProfile(firebaseUser)
+        registerEmail(firebaseUser)
+        return profile
+    }
+    private suspend fun registerEmail(firebaseUser: FirebaseUser) {
+        val key = emailKey(firebaseUser.email.orEmpty()) ?: return
+        try {
+            emails.document(key).set(mapOf("uid" to firebaseUser.uid)).await()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w("PouchUsers", "Could not register email for search", e)
+        }
+    }
+
+    private suspend fun syncProfile(firebaseUser: FirebaseUser): User {
         val ref = users.document(firebaseUser.uid)
         val email = firebaseUser.email.orEmpty().trim().lowercase()
         val name = firebaseUser.displayName.orEmpty()
@@ -71,14 +88,15 @@ class UserRepository(
         val entered = value.trim()
         require(Regex("""[^\s@]+@[^\s@]+""").matches(entered)) { "Enter a full email address" }
         val uid = currentUid()
-        val email = entered.lowercase()
-        if (auth.currentUser?.email?.trim()?.lowercase() == email) return null
+        val key = emailKey(entered) ?: return null
+        if (emailKey(auth.currentUser?.email.orEmpty()) == key) return null
 
-        // Support existing profiles that still have the original letter casing.
-        val addresses = listOf(email, entered).distinct()
-        return users.whereIn("email", addresses)
-            .limit(2)
-            .get().await().toObjects(User::class.java)
-            .firstOrNull { it.uid.isNotBlank() && it.uid != uid }
+        val ownerUid = emails.document(key).get().await().getString("uid")
+        if (ownerUid.isNullOrBlank() || ownerUid == uid) return null
+        return getUser(ownerUid)
     }
+
+    /** Lower-cased email used as the document ID; null if it can't be one (e.g. contains '/'). */
+    private fun emailKey(email: String): String? =
+        email.trim().lowercase().takeIf { it.isNotEmpty() && '/' !in it }
 }

@@ -95,11 +95,6 @@ fun AuthScreen(viewModel: AuthViewModel) {
                         else viewModel.signIn(email, password)
                     },
                 )
-                HorizontalDivider()
-                // Keep the existing bypass available for development.
-                TextButton(onClick = viewModel::bypassLogin, modifier = Modifier.align(Alignment.CenterHorizontally)) {
-                    Text("Skip login (dev bypass)")
-                }
             }
         }
     }

@@ -19,8 +19,10 @@ service cloud.firestore {
 
     // ---- Profiles (UserRepository) ----------------------------------------
     match /users/{userId} {
-      // Any signed-in user can read profiles: needed for username search and friend lists.
-      allow get, list: if signedIn();
+      // Signed-in users can read a profile by its uid (friend lists, search results), but
+      // can't list the collection, so nobody can download every user's email.
+      // Email search goes through /emails below.
+      allow get: if signedIn();
 
       allow create: if signedIn() && uid() == userId
         && request.resource.data.uid == userId
@@ -31,6 +33,19 @@ service cloud.firestore {
         && request.resource.data.uid == userId
         && (request.resource.data.get('username', '') == resource.data.get('username', '')
           || getAfter(/databases/$(database)/documents/usernames/$(request.resource.data.username)).data.uid == userId);
+    }
+
+    // ---- Email lookup: ID is the lower-cased email, data is {uid} (UserRepository) ----
+    match /emails/{email} {
+      // Looking up one exact address is allowed; listing all of them is not.
+      allow get: if signedIn();
+      // Only the account that owns the address (per Firebase Auth) can claim it.
+      allow create, update: if signedIn()
+        && request.auth.token.email != null
+        && email == request.auth.token.email.lower()
+        && request.resource.data.keys().hasOnly(['uid'])
+        && request.resource.data.uid == uid();
+      allow delete: if signedIn() && resource.data.uid == uid();
     }
 
     // ---- Username reservations: one document per taken username -------------

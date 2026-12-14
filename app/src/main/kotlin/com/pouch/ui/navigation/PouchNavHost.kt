@@ -58,8 +58,7 @@ fun PouchNavHost(authViewModel: AuthViewModel = viewModel(factory = AuthViewMode
 
     val currentUser by authViewModel.currentUser.collectAsStateWithLifecycle()
 
-    // FIXME: REMOVE DEV LOGIN BYPASS BEFORE FINAL SUBMISSION
-    if (currentUser == null && !authViewModel.isBypassed) {
+    if (currentUser == null) {
         AuthScreen(viewModel = authViewModel)
         return
     }
