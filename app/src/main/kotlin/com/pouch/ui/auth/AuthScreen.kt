@@ -20,8 +20,8 @@ import com.pouch.ui.common.LoadingButton
 @Composable
 fun AuthScreen(viewModel: AuthViewModel) {
     var isSignUp by rememberSaveable { mutableStateOf(false) }
-    var fullName by remember { mutableStateOf("") }
-    var email by remember { mutableStateOf("") }
+    var fullName by rememberSaveable { mutableStateOf("") }
+    var email by rememberSaveable { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var showPassword by remember { mutableStateOf(false) }
     val colors = MaterialTheme.colorScheme
@@ -56,24 +56,33 @@ fun AuthScreen(viewModel: AuthViewModel) {
                 SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
                     SegmentedButton(!isSignUp, {
                         isSignUp = false
-                        viewModel.setError(null)
+                        viewModel.clearErrors()
                     }, SegmentedButtonDefaults.itemShape(0, 2), enabled = !viewModel.isLoading, icon = {}) {
                         Text("Log in")
                     }
                     SegmentedButton(isSignUp, {
                         isSignUp = true
-                        viewModel.setError(null)
+                        viewModel.clearErrors()
                     }, SegmentedButtonDefaults.itemShape(1, 2), enabled = !viewModel.isLoading, icon = {}) {
                         Text("Sign up")
                     }
                 }
 
                 if (isSignUp) {
-                    AuthField("Full name", fullName, { fullName = it }, !viewModel.isLoading)
+                    AuthField(
+                        "Full name", fullName, { fullName = it; viewModel.onNameChanged() },
+                        !viewModel.isLoading, error = viewModel.nameError,
+                    )
                 }
-                AuthField("Email", email, { email = it }, !viewModel.isLoading, KeyboardType.Email)
                 AuthField(
-                    "Password", password, { password = it }, !viewModel.isLoading, KeyboardType.Password,
+                    "Email", email, { email = it; viewModel.onEmailChanged() },
+                    !viewModel.isLoading, KeyboardType.Email, error = viewModel.emailError,
+                )
+                AuthField(
+                    "Password", password, { password = it; viewModel.onPasswordChanged() },
+                    !viewModel.isLoading, KeyboardType.Password,
+                    error = viewModel.passwordError,
+                    hint = if (isSignUp) "At least 6 characters" else null,
                     transformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
                     trailing = {
                         TextButton(onClick = { showPassword = !showPassword }) {
@@ -89,7 +98,6 @@ fun AuthScreen(viewModel: AuthViewModel) {
                     text = if (isSignUp) "Create account" else "Log in",
                     loadingText = if (isSignUp) "Creating account…" else "Logging in…",
                     isLoading = viewModel.isLoading,
-                    enabled = email.isNotBlank() && password.length >= 6 && (!isSignUp || fullName.isNotBlank()),
                     onClick = {
                         if (isSignUp) viewModel.signUp(fullName, email, password)
                         else viewModel.signIn(email, password)
@@ -110,12 +118,16 @@ private fun AuthField(
     keyboardType: KeyboardType = KeyboardType.Text,
     transformation: VisualTransformation = VisualTransformation.None,
     trailing: (@Composable () -> Unit)? = null,
+    error: String? = null,
+    hint: String? = null,
 ) {
     val colors = MaterialTheme.colorScheme
     OutlinedTextField(
         value = value,
         onValueChange = onChange,
         label = { Text(label) },
+        isError = error != null,
+        supportingText = (error ?: hint)?.let { text -> { Text(text) } },
         enabled = enabled,
         singleLine = true,
         keyboardOptions = KeyboardOptions(keyboardType = keyboardType),

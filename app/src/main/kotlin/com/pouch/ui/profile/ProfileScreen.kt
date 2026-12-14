@@ -14,6 +14,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.pouch.domain.User
+import com.pouch.ui.common.ErrorView
+import com.pouch.ui.common.LoadingView
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -41,10 +43,11 @@ fun ProfileScreen(
             )
         }
     ) { padding ->
-        if (state.loading && state.profile == null) {
-            Box(Modifier.fillMaxSize().padding(padding)) {
-                CircularProgressIndicator()
-            }
+        val loadError = state.loadError
+        if (state.profile == null && loadError != null) {
+            ErrorView(loadError, onRetry = viewModel::refresh, modifier = Modifier.padding(padding))
+        } else if (state.profile == null) {
+            LoadingView(Modifier.padding(padding))
         } else {
             LazyColumn(
                 modifier = Modifier

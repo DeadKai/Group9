@@ -5,6 +5,8 @@ plugins {
     alias(libs.plugins.google.services)
 }
 
+val releaseKeystore: String? = System.getenv("POUCH_KEYSTORE_FILE")?.takeIf { it.isNotBlank() }
+
 android {
     namespace = "com.pouch"
     compileSdk {
@@ -21,11 +23,22 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
+    signingConfigs {
+        if (releaseKeystore != null) {
+            create("release") {
+                storeFile = file(releaseKeystore)
+                storePassword = System.getenv("POUCH_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("POUCH_KEY_ALIAS")
+                keyPassword = System.getenv("POUCH_KEY_PASSWORD")
+            }
+        }
+    }
+
     buildTypes {
         release {
+            signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
             optimization {
                 enable = true
-                packageScope = setOf("androidx.**", "kotlin.**", "kotlinx.**")
             }
         }
     }

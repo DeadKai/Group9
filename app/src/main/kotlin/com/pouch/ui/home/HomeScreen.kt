@@ -13,8 +13,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material3.Card
@@ -64,7 +66,7 @@ fun HomeScreen(
             UiState.Empty -> GroupList(
                 emptyList(), HomeBalance(0L, 0L), onOpenGroup, onScan, onOpenBillHistory, { showCreateGroup = true }, modifier,
             )
-            is UiState.Error -> ErrorView(s.message, onRetry = {}, modifier = modifier)
+            is UiState.Error -> ErrorView(s.message, onRetry = viewModel::retry, modifier = modifier)
             is UiState.Success -> GroupList(
                 s.data, remember(s.data, viewModel) { viewModel.balanceFor(s.data) }, onOpenGroup, onScan, onOpenBillHistory, { showCreateGroup = true }, modifier,
             )
@@ -93,12 +95,14 @@ private fun GroupList(
     onCreate: () -> Unit,
     modifier: Modifier,
 ) {
-    LazyColumn(
+    LazyVerticalGrid(
+        columns = GridCells.Adaptive(minSize = 300.dp),
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 20.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        item {
+        item(span = { GridItemSpan(maxLineSpan) }) {
             val colors = MaterialTheme.colorScheme
             Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 Text("Pouch", style = MaterialTheme.typography.headlineSmall)
@@ -159,7 +163,7 @@ private fun GroupList(
                 }
             }
         }
-        item {
+        item(span = { GridItemSpan(maxLineSpan) }) {
             TextButton(onClick = onCreate, modifier = Modifier.fillMaxWidth()) {
                 Icon(Icons.Filled.Add, null)
                 Spacer(Modifier.width(8.dp))
