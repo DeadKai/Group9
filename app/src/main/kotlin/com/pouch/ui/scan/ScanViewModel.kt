@@ -534,7 +534,7 @@ class ScanViewModel(
 
         viewModelScope.launch {
             try {
-                groupsRepo.addReceipt(
+                val savedOffline = groupsRepo.addReceipt(
                     groupId = validGroup.id,
                     title = s.title.trim(),
                     totalCents = total,
@@ -548,10 +548,17 @@ class ScanViewModel(
                     }
                 )
 
-                success.show(
-                    "Receipt added",
-                    "${total.formatMoney()} added to ${validGroup.name}"
-                )
+                if (savedOffline) {
+                    success.show(
+                        "Saved offline",
+                        "${total.formatMoney()} will be added to ${validGroup.name} when you're back online"
+                    )
+                } else {
+                    success.show(
+                        "Receipt added",
+                        "${total.formatMoney()} added to ${validGroup.name}"
+                    )
+                }
                 _state.update {
                     it.copy(
                         isSaving = false,
