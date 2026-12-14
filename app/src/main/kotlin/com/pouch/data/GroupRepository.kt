@@ -11,6 +11,8 @@ import com.pouch.domain.SplitMode
 import com.pouch.domain.SplitCalculator
 import com.pouch.domain.User
 import com.pouch.domain.ReceiptItem
+import com.pouch.domain.MAX_AMOUNT_CENTS
+import com.pouch.domain.amountCentsValidationError
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.awaitClose
@@ -178,8 +180,15 @@ class GroupRepository(
 
     suspend fun addReceipt(groupId: String, title: String, totalCents: Long, payments: List<MemberAmount>, shares: List<MemberAmount>, splitMode: SplitMode, items: List<ReceiptItem> = emptyList()) = updateGroup(groupId) { group ->
 
-        require(title.isNotBlank() && title.length <= 60)
-        require(totalCents > 0)
+        require(title.isNotBlank() && title.length <= 60) {
+            "Enter a valid receipt title"
+        }
+
+        val amountError = amountCentsValidationError(totalCents)
+
+        require(amountError == null) {
+            amountError.orEmpty()
+        }
 
         val memberIds = group.members.map { it.id }.toSet()
 
@@ -187,11 +196,31 @@ class GroupRepository(
             entries.isNotEmpty() &&
                     entries.all {
                         it.memberId in memberIds &&
-                                it.amountCents >= 0
+                                it.amountCents in 0L..MAX_AMOUNT_CENTS
                     } &&
                     entries.map { it.memberId }.distinct().size ==
                     entries.size &&
                     entries.sumOf { it.amountCents } == totalCents
+
+        require(payments.all {
+            it.amountCents in 0L..MAX_AMOUNT_CENTS
+        }) {
+            "Payment amounts must be between €0 and €10,000.00"
+        }
+
+        require(shares.all {
+            it.amountCents in 0L..MAX_AMOUNT_CENTS
+        }) {
+            "Share amounts must be between €0 and €10,000.00"
+        }
+
+        require(payments.sumOf { it.amountCents } <= MAX_AMOUNT_CENTS) {
+            "Payments cannot exceed €10,000.00"
+        }
+
+        require(shares.sumOf { it.amountCents } <= MAX_AMOUNT_CENTS) {
+            "Shares cannot exceed €10,000.00"
+        }
 
         require(valid(payments)) {
             "Payments must add up to the receipt total"
@@ -204,10 +233,19 @@ class GroupRepository(
             require(items.isNotEmpty()) {
                 "Add at least one item"
             }
+            require(items.all {
+                it.totalCents in 1L..MAX_AMOUNT_CENTS
+            }) {
+                "Item prices must be between €0.01 and €10,000.00"
+            }
+
+            require(SplitCalculator.itemTotal(items) <= MAX_AMOUNT_CENTS) {
+                "Combined item total cannot exceed €10,000.00"
+            }
 
             require(items.all { item ->
                 item.name.isNotBlank() &&
-                        item.totalCents > 0L &&
+                        item.totalCents in 1L..MAX_AMOUNT_CENTS &&
                         item.assignedMemberIds.isNotEmpty() &&
                         item.assignedMemberIds.distinct().size ==
                         item.assignedMemberIds.size &&
@@ -252,23 +290,6 @@ class GroupRepository(
             receipts = listOf(receipt) + group.receipts
         )
     }
-    suspend fun addReceipt(
-        groupId: String,
-        title: String,
-        totalCents: Long,
-        paidByMemberId: String
-    ) =
-        updateGroup(groupId) { group ->
-            val receipt = Receipt(
-                id = newId(),
-                groupId = groupId,
-                title = title.trim(),
-                totalCents = totalCents,
-                paidByMemberId = paidByMemberId,
-                createdAt = System.currentTimeMillis(),
-            )
-            group.copy(receipts = listOf(receipt) + group.receipts)
-        }
 
     suspend fun deleteReceipt(groupId: String, receiptId: String) = updateGroup(groupId) { group ->
         group.copy(receipts = group.receipts.filterNot { it.id == receiptId })
@@ -295,8 +316,10 @@ class GroupRepository(
         require(title.isNotBlank() && title.length <= 60) {
             "Enter a valid receipt title"
         }
-        require(totalCents > 0) {
-            "Receipt total must be greater than zero"
+        val amountError = amountCentsValidationError(totalCents)
+
+        require(amountError == null) {
+            amountError.orEmpty()
         }
         require(group.receipts.any { it.id == receiptId }) {
             "Receipt not found"
@@ -308,10 +331,31 @@ class GroupRepository(
             entries.isNotEmpty() &&
                     entries.all {
                         it.memberId in memberIds &&
-                                it.amountCents >= 0
+                                it.amountCents in 0L..MAX_AMOUNT_CENTS
                     } &&
-                    entries.map { it.memberId }.distinct().size == entries.size &&
+                    entries.map { it.memberId }.distinct().size ==
+                    entries.size &&
                     entries.sumOf { it.amountCents } == totalCents
+
+        require(payments.all {
+            it.amountCents in 0L..MAX_AMOUNT_CENTS
+        }) {
+            "Payment amounts must be between €0 and €10,000.00"
+        }
+
+        require(shares.all {
+            it.amountCents in 0L..MAX_AMOUNT_CENTS
+        }) {
+            "Share amounts must be between €0 and €10,000.00"
+        }
+
+        require(payments.sumOf { it.amountCents } <= MAX_AMOUNT_CENTS) {
+            "Payments cannot exceed €10,000.00"
+        }
+
+        require(shares.sumOf { it.amountCents } <= MAX_AMOUNT_CENTS) {
+            "Shares cannot exceed €10,000.00"
+        }
 
         require(valid(payments)) {
             "Payments must add up to the receipt total"
@@ -322,9 +366,22 @@ class GroupRepository(
         }
 
         if (splitMode == SplitMode.BY_ITEM) {
+            require(items.isNotEmpty()) {
+                "Add at least one item"
+            }
+
+            require(items.all {
+                it.totalCents in 1L..MAX_AMOUNT_CENTS
+            }) {
+                "Item prices must be between €0.01 and €10,000.00"
+            }
+
+            require(SplitCalculator.itemTotal(items) <= MAX_AMOUNT_CENTS) {
+                "Combined item total cannot exceed €10,000.00"
+            }
             require(items.all { item ->
                 item.name.isNotBlank() &&
-                        item.totalCents > 0L &&
+                        item.totalCents in 1L..MAX_AMOUNT_CENTS &&
                         item.assignedMemberIds.isNotEmpty() &&
                         item.assignedMemberIds.distinct().size ==
                         item.assignedMemberIds.size &&

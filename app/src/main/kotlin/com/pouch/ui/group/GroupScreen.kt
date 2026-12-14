@@ -53,6 +53,9 @@ import com.pouch.domain.MemberAmount
 import com.pouch.domain.SplitMode
 import com.pouch.domain.SplitCalculator
 import com.pouch.domain.ReceiptItem
+import com.pouch.domain.MAX_AMOUNT_CENTS
+import com.pouch.domain.amountValidationError
+import com.pouch.domain.amountCentsValidationError
 import com.pouch.ui.common.BackTopBar
 import com.pouch.ui.common.ReceiptSplitEditor
 import com.pouch.ui.common.parseCents
@@ -509,10 +512,14 @@ private fun EditReceiptDialog(
     var receiptItems by remember(receipt.id) {
         mutableStateOf(receipt.items.toList())
     }
-
     var error by remember(receipt.id) {
         mutableStateOf<String?>(null)
     }
+    var editorValidationError by remember(receipt.id) {
+        mutableStateOf<String?>(null)
+    }
+
+    val amountError = amountValidationError(amount)
 
     fun recalculateItems() {
         val newTotal = SplitCalculator.itemTotal(receiptItems)
@@ -536,7 +543,15 @@ private fun EditReceiptDialog(
         }
     }
 
-    val total = parseCents(amount) ?: 0L
+    val total = when (splitMode) {
+        SplitMode.CUSTOM -> shares.values.sum()
+
+        SplitMode.BY_ITEM ->
+            SplitCalculator.itemTotal(receiptItems)
+
+        SplitMode.EQUAL ->
+            parseCents(amount) ?: 0L
+    }
 
     val equalShares = if (members.isNotEmpty()) {
         SplitCalculator.equalShares(total, members.size)
@@ -565,11 +580,31 @@ private fun EditReceiptDialog(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                if (splitMode == SplitMode.BY_ITEM) {
+                ValidatedTextField(
+                    value = title,
+                    onValueChange = {
+                        title = it
+                        error = null
+                    },
+                    label = "Expense name",
+                    error = null
+                )
+
+                if (
+                    splitMode == SplitMode.CUSTOM ||
+                    splitMode == SplitMode.BY_ITEM
+                ) {
                     Text(
                         text = "Total (€): ${centsText(total)}",
                         style = MaterialTheme.typography.titleMedium
                     )
+
+                    if (amountError != null) {
+                        Text(
+                            text = amountError,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
                 } else {
                     ValidatedTextField(
                         value = amount,
@@ -578,19 +613,9 @@ private fun EditReceiptDialog(
                             error = null
                         },
                         label = "Amount (€)",
-                        error = null
+                        error = amountError
                     )
                 }
-
-                ValidatedTextField(
-                    value = amount,
-                    onValueChange = {
-                        amount = it
-                        error = null
-                    },
-                    label = "Amount (€)",
-                    error = null
-                )
 
                 ReceiptSplitEditor(
                     members = members,
@@ -606,6 +631,9 @@ private fun EditReceiptDialog(
                         }
 
                         splitMode = mode
+                        if (mode == SplitMode.CUSTOM) {
+                            amount = centsText(shares.values.sum())
+                        }
 
                         if (mode == SplitMode.BY_ITEM) {
                             recalculateItems()
@@ -628,29 +656,41 @@ private fun EditReceiptDialog(
 
                     onSaveItem = { id, name, price, memberIds ->
 
-                        val item = ReceiptItem(
-                            id = id ?: UUID.randomUUID().toString(),
-                            name = name,
-                            totalCents = price,
-                            assignedMemberIds = memberIds
-                        )
+                        val priceError = amountCentsValidationError(price)
 
-                        receiptItems = if (id == null) {
-                            // Add a new item
-                            receiptItems + item
-                        } else {
-                            // Update the existing item
-                            receiptItems.map { existing ->
-                                if (existing.id == id) {
-                                    item
+                        val existingTotal = receiptItems
+                            .filterNot { it.id == id }
+                            .sumOf { it.totalCents }
+
+                        when {
+                            priceError != null -> {
+                                error = priceError
+                            }
+
+                            existingTotal + price > MAX_AMOUNT_CENTS -> {
+                                error = "Combined item total cannot exceed €10,000.00"
+                            }
+
+                            else -> {
+                                val item = ReceiptItem(
+                                    id = id ?: UUID.randomUUID().toString(),
+                                    name = name,
+                                    totalCents = price,
+                                    assignedMemberIds = memberIds
+                                )
+
+                                receiptItems = if (id == null) {
+                                    receiptItems + item
                                 } else {
-                                    existing
+                                    receiptItems.map { existing ->
+                                        if (existing.id == id) item else existing
+                                    }
                                 }
+
+                                recalculateItems()
+                                error = null
                             }
                         }
-
-                        recalculateItems()
-                        error = null
                     },
 
                     onRemoveItem = { id ->
@@ -660,11 +700,17 @@ private fun EditReceiptDialog(
 
                         recalculateItems()
                         error = null
+                    },
+
+                    onValidationErrorChange = {
+                        editorValidationError = it
                     }
                 )
-                if (error != null) {
+                val displayedError = editorValidationError ?: error
+
+                if (displayedError != null) {
                     Text(
-                        text = error.orEmpty(),
+                        text = displayedError,
                         color = MaterialTheme.colorScheme.error
                     )
                 }
@@ -679,11 +725,16 @@ private fun EditReceiptDialog(
                     fun valid(values: Map<String, Long>): Boolean {
                         if (cents == null || cents <= 0L)
                             return false
+
                         if (values.isEmpty())
                             return false
+
                         if (values.keys.any { it !in memberIds })
                             return false
-                        if (values.values.any { it < 0L })
+
+                        if (values.values.any {
+                                it < 0L || it > MAX_AMOUNT_CENTS
+                            })
                             return false
 
                         val sum = try {
@@ -694,7 +745,7 @@ private fun EditReceiptDialog(
                             return false
                         }
 
-                        return sum == cents
+                        return sum <= MAX_AMOUNT_CENTS && sum == cents
                     }
 
                     when {
@@ -704,8 +755,20 @@ private fun EditReceiptDialog(
                         title.trim().length > 60 ->
                             error = "Keep it under 60 characters"
 
+                        amountError != null ->
+                            error = amountError
+
+                        editorValidationError != null ->
+                            error = editorValidationError
+
                         cents == null || cents <= 0L ->
                             error = "Enter a valid amount"
+
+                        payments.values.sum() > MAX_AMOUNT_CENTS ->
+                            error = "Payments cannot exceed €10,000.00"
+
+                        displayedShares.values.sum() > MAX_AMOUNT_CENTS ->
+                            error = "Shares cannot exceed €10,000.00"
 
                         !valid(payments) ->
                             error = "Payments must equal the total"
@@ -719,7 +782,7 @@ private fun EditReceiptDialog(
                                         receiptItems.isEmpty() ||
                                                 receiptItems.any { item ->
                                                     item.name.isBlank() ||
-                                                            item.totalCents <= 0L ||
+                                                            amountCentsValidationError(item.totalCents) != null ||
                                                             item.assignedMemberIds.isEmpty() ||
                                                             item.assignedMemberIds.distinct().size !=
                                                             item.assignedMemberIds.size ||

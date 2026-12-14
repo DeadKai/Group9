@@ -10,6 +10,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.runtime.key
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -238,6 +239,9 @@ private fun EditReceipt(state: ScanUiState, viewModel: ScanViewModel, modifier: 
                 style = MaterialTheme.typography.titleMedium,
                 modifier = Modifier.padding(vertical = 12.dp)
             )
+
+            ErrorText(state.amountError)
+
         } else {
             ValidatedTextField(
                 value = state.amount,
@@ -253,7 +257,15 @@ private fun EditReceipt(state: ScanUiState, viewModel: ScanViewModel, modifier: 
         state.selectedGroup?.let { group ->
             Spacer(Modifier.height(16.dp))
 
-            val total = parseCents(state.amount) ?: 0L
+            val total = when (state.splitMode) {
+                SplitMode.CUSTOM -> state.shares.values.sum()
+
+                SplitMode.BY_ITEM ->
+                    SplitCalculator.itemTotal(state.items)
+
+                SplitMode.EQUAL ->
+                    parseCents(state.amount) ?: 0L
+            }
 
             val paymentValues: Map<String, Long> =
                 if (state.payments.isEmpty()) {
@@ -289,23 +301,27 @@ private fun EditReceipt(state: ScanUiState, viewModel: ScanViewModel, modifier: 
                     state.shares.ifEmpty { equalShareValues }
                 }
 
-            ReceiptSplitEditor(
-                members = group.members,
-                totalCents = total,
-                payments = paymentValues,
-                shares = shareValues,
-                splitMode = state.splitMode,
-                onSplitModeChange = viewModel::onSplitModeChange,
-                onPaymentsChange = viewModel::onPaymentsChange,
-                onSharesChange = viewModel::onSharesChange,
-                items = state.items,
-                onSaveItem = viewModel::saveItem,
-                onRemoveItem = viewModel::removeItem
-
-            )
-
-            ErrorText(state.allocationError)
+            key(group.id) {
+                ReceiptSplitEditor(
+                    members = group.members,
+                    totalCents = total,
+                    payments = paymentValues,
+                    shares = shareValues,
+                    splitMode = state.splitMode,
+                    onSplitModeChange = viewModel::onSplitModeChange,
+                    onPaymentsChange = viewModel::onPaymentsChange,
+                    onSharesChange = viewModel::onSharesChange,
+                    items = state.items,
+                    onSaveItem = viewModel::saveItem,
+                    onRemoveItem = viewModel::removeItem,
+                    onValidationErrorChange =
+                        viewModel::onEditorValidationErrorChange
+                )
+            }
         }
+        ErrorText(
+            state.editorValidationError ?: state.allocationError
+        )
 
         Spacer(Modifier.height(32.dp))
         LoadingButton(
