@@ -79,17 +79,7 @@ class AuthViewModel(
         errorMessage = message
     }
 
-    var isBypassed by mutableStateOf(false)
-        private set
-
-    // FIXME: REMOVE DEV LOGIN BYPASS BEFORE FINAL SUBMISSION
-    @Deprecated("Temporary dev bypass - remove before submitting!")
-    fun bypassLogin() {
-        isBypassed = true
-    }
-
     fun signOut() {
-        isBypassed = false
         authRepository.signOut()
     }
 

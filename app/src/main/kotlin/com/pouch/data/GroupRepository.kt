@@ -1,6 +1,8 @@
 package com.pouch.data
 
+import com.google.android.gms.tasks.Task
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.FirebaseFirestoreException
 import com.pouch.domain.Group
 import com.pouch.domain.Member
 import com.pouch.domain.Receipt
@@ -24,10 +26,12 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import java.io.File
 import java.util.UUID
+import kotlin.time.Duration.Companion.milliseconds
 
 @Serializable
 private data class PouchData(val groups: List<Group> = emptyList())
@@ -94,7 +98,7 @@ class GroupRepository(
             memberUserIds = listOfNotNull(user?.uid),
         )
         if (user == null) update { it + group }
-        else groupsCollection.document(group.id).set(group).await()
+        else groupsCollection.document(group.id).set(group).awaitOrQueued()
         return group.id
     }
 
@@ -273,7 +277,7 @@ class GroupRepository(
         if (auth.user() == null) {
             update { list -> list.filterNot { it.id == groupId } }
         } else {
-            groupsCollection.document(groupId).delete().await()
+            groupsCollection.document(groupId).delete().awaitOrQueued()
         }
     }
 
@@ -384,16 +388,31 @@ class GroupRepository(
             return
         }
         val ref = groupsCollection.document(groupId)
-        firestore.runTransaction { transaction ->
-            check(auth.user()?.uid == uid) { "The signed-in account changed" }
-            val group = transaction.get(ref).toObject(Group::class.java)
-                ?: error("This group no longer exists")
-            check(uid in group.memberUserIds) { "You no longer have access to this group" }
-            transaction.set(ref, change(group))
-            Unit
-        }.await()
+        try {
+            firestore.runTransaction { transaction ->
+                check(auth.user()?.uid == uid) { "The signed-in account changed" }
+                val group = transaction.get(ref).toObject(Group::class.java)
+                    ?: error("This group no longer exists")
+                check(uid in group.memberUserIds) { "You no longer have access to this group" }
+                transaction.set(ref, change(group))
+                Unit
+            }.await()
+        } catch (e: FirebaseFirestoreException) {
+            // Transactions need the server, so they fail straight away without a connection.
+            if (e.code == FirebaseFirestoreException.Code.UNAVAILABLE) {
+                throw IllegalStateException(OFFLINE_MESSAGE, e)
+            }
+            throw e
+        }
+    }
+    private suspend fun Task<Void>.awaitOrQueued() {
+        withTimeoutOrNull(SERVER_WAIT_MS.milliseconds) { await() }
     }
 
+    private companion object {
+        const val SERVER_WAIT_MS = 5_000L
+        const val OFFLINE_MESSAGE = "You're offline. Connect to the internet and try again."
+    }
 
     private suspend fun ensureLoaded() = withContext(Dispatchers.IO) {
         mutex.withLock { loadLocked() }

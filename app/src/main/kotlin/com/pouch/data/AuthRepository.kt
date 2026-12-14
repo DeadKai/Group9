@@ -33,10 +33,4 @@ class AuthRepository(
     }
 
     fun signOut() = auth.signOut()
-
-    // FIXME: REMOVE DEV LOGIN BYPASS BEFORE FINAL SUBMISSION
-    @Deprecated("Temporary dev bypass - remove before submitting!")
-    suspend fun loginAsDev() {
-        // Bypass marker for AuthViewModel
-    }
 }
