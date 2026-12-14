@@ -206,7 +206,7 @@ class GroupRepository(
                 entries.isNotEmpty() &&
                         entries.all {
                             it.memberId in memberIds &&
-                                    it.amountCents >= 0
+                                    it.amountCents in 0L..MAX_AMOUNT_CENTS
                         } &&
                         entries.map { it.memberId }.distinct().size ==
                         entries.size &&
@@ -235,15 +235,6 @@ class GroupRepository(
             require(valid(payments)) {
                 "Payments must add up to the receipt total"
             }
-            require(items.all {
-                it.totalCents in 1L..MAX_AMOUNT_CENTS
-            }) {
-                "Item prices must be between €0.01 and €10,000.00"
-            }
-
-            require(SplitCalculator.itemTotal(items) <= MAX_AMOUNT_CENTS) {
-                "Combined item total cannot exceed €10,000.00"
-            }
 
             require(valid(shares)) {
                 "Shares must add up to the receipt total"
@@ -251,6 +242,15 @@ class GroupRepository(
             if (splitMode == SplitMode.BY_ITEM) {
                 require(items.isNotEmpty()) {
                     "Add at least one item"
+                }
+                require(items.all {
+                    it.totalCents in 1L..MAX_AMOUNT_CENTS
+                }) {
+                    "Item prices must be between €0.01 and €10,000.00"
+                }
+
+                require(SplitCalculator.itemTotal(items) <= MAX_AMOUNT_CENTS) {
+                    "Combined item total cannot exceed €10,000.00"
                 }
 
                 require(items.all { item ->
