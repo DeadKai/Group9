@@ -10,6 +10,11 @@ import com.pouch.domain.SplitCalculator
 import com.pouch.domain.SplitMode
 import com.pouch.domain.formatMoney
 import com.pouch.domain.ReceiptItem
+import com.pouch.domain.MAX_AMOUNT_CENTS
+import com.pouch.domain.MAX_AMOUNT_ERROR
+import com.pouch.domain.amountValidationError
+import com.pouch.domain.amountCentsValidationError
+import com.pouch.domain.parseValidatedAmount
 import com.pouch.ocr.ReceiptScanner
 import com.pouch.ui.common.centsText
 import com.pouch.ui.common.SuccessController
@@ -20,7 +25,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.retryWhen
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import java.math.BigDecimal
 import java.util.UUID
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.Job
@@ -53,7 +57,8 @@ data class ScanUiState(
     val payments: Map<String, Long> = emptyMap(),
     val shares: Map<String, Long> = emptyMap(),
     val splitMode: SplitMode = SplitMode.EQUAL,
-    val allocationError: String? = null
+    val allocationError: String? = null,
+    val editorValidationError: String? = null
 ) {
     val selectedGroup: Group? get() = groups.firstOrNull { it.id == selectedGroupId }
 
@@ -69,9 +74,10 @@ data class ScanUiState(
 
 /** "12,5" / "12.50" -> 1250. Returns null if the text is not a valid amount. */
 fun parseAmountToCents(text: String): Long? {
-    val normalized = text.trim().replace(',', '.')
-    if (!Regex("""^\d{1,6}(\.\d{1,2})?$""").matches(normalized)) return null
-    return BigDecimal(normalized).movePointRight(2).toLong()
+    return parseValidatedAmount(
+        value = text,
+        allowZero = true
+    )
 }
 
 
@@ -100,7 +106,6 @@ private fun defaultPaymentForTotal(
         emptyMap()
     }
 }
-private fun Long.toAmountText(): String = "${this / 100}.${(this % 100).toString().padStart(2, '0')}"
 
 class ScanViewModel(
     private val presetGroupId: String?,
@@ -126,6 +131,25 @@ class ScanViewModel(
         memberIds: List<String>
     ) {
         _state.update { s ->
+            val priceError = amountCentsValidationError(priceCents)
+
+            if (priceError != null) {
+                return@update s.copy(
+                    allocationError = priceError
+                )
+            }
+
+            val existingTotal = s.items
+                .filterNot { it.id == id }
+                .sumOf { it.totalCents }
+
+            if (existingTotal + priceCents > MAX_AMOUNT_CENTS) {
+                return@update s.copy(
+                    allocationError =
+                        "Combined item total cannot exceed €10,000.00"
+                )
+            }
+
             val item = ReceiptItem(
                 id = id ?: UUID.randomUUID().toString(),
                 name = name.trim(),
@@ -147,7 +171,9 @@ class ScanViewModel(
             )
         }
 
-        recalculateItemSplit()
+        if (_state.value.allocationError == null) {
+            recalculateItemSplit()
+        }
     }
 
     fun removeItem(id: String) {
@@ -178,7 +204,10 @@ class ScanViewModel(
                 shares = shares,
                 payments = defaultPaymentForTotal(s, total),
                 allocationError = null,
-                amountError = null
+                amountError = amountCentsValidationError(
+                    total,
+                    allowZero = true
+                )
             )
         }
     }
@@ -222,7 +251,13 @@ class ScanViewModel(
                     it.copy(
                         step = ScanStep.EDIT,
                         title = result.title ?: it.title,
-                        amount = result.totalCents?.toAmountText() ?: it.amount,
+                        amount = result.totalCents?.let {
+                            centsText(it)
+                        } ?: it.amount,
+
+                        amountError = result.totalCents?.let {
+                            amountCentsValidationError(it)
+                        },
                         scanMessage = if (result.totalCents == null)
                             "Couldn't find the total. Please type it in."
                         else
@@ -251,10 +286,28 @@ class ScanViewModel(
     fun backToSource() = _state.update { it.copy(step = ScanStep.CHOOSE_SOURCE) }
 
     fun onTitleChange(v: String) = _state.update { it.copy(title = v, titleError = null) }
-    fun onAmountChange(v: String) = _state.update { it.copy(amount = v, amountError = null) }
+    fun onAmountChange(v: String) {
+        _state.update {
+            it.copy(
+                amount = v,
+                amountError = if (v.isBlank()) {
+                    null
+                } else {
+                    amountValidationError(v)
+                },
+                allocationError = null
+            )
+        }
+    }
+    fun onEditorValidationErrorChange(error: String?) {
+        _state.update {
+            it.copy(editorValidationError = error)
+        }
+    }
     fun onPaidByChange(id: String) =
-        _state.update { it.copy(paidByMemberId = id, paidByError = null) }
-
+        _state.update {
+            it.copy(paidByMemberId = id, paidByError = null)
+        }
     fun onGroupSelected(groupId: String) = _state.update { s ->
         val group = s.groups.firstOrNull { it.id == groupId }
         s.copy(
@@ -264,14 +317,28 @@ class ScanViewModel(
             payments = emptyMap(),
             shares = emptyMap(),
             allocationError = null,
+            editorValidationError = null
         )
     }
 
     fun onPaymentsChange(payments: Map<String, Long>) {
         _state.update {
+            val error = when {
+                payments.values.any { it < 0L } ->
+                    "Payments cannot be negative"
+
+                payments.values.any { it > MAX_AMOUNT_CENTS } ->
+                    MAX_AMOUNT_ERROR
+
+                payments.values.sum() > MAX_AMOUNT_CENTS ->
+                    "Payments cannot exceed €10,000.00"
+
+                else -> null
+            }
+
             it.copy(
                 payments = payments,
-                allocationError = null
+                allocationError = error
             )
         }
     }
@@ -285,7 +352,7 @@ class ScanViewModel(
                 amount = centsText(total),
                 payments = defaultPaymentForTotal(s, total),
                 splitMode = SplitMode.CUSTOM,
-                amountError = null,
+                amountError = amountCentsValidationError(total),
                 allocationError = null
             )
         }
@@ -294,6 +361,22 @@ class ScanViewModel(
     fun onSplitModeChange(mode: SplitMode) {
         _state.update { s ->
             val members = s.selectedGroup?.members.orEmpty()
+            if (mode == s.splitMode) {
+                return@update s
+            }
+
+            if (mode != SplitMode.BY_ITEM &&
+                s.amount.isNotBlank()
+            ) {
+                val error = amountValidationError(
+                    s.amount,
+                    allowZero = true
+                )
+
+                if (error != null) {
+                    return@update s.copy(amountError = error)
+                }
+            }
 
             val total = when (mode) {
                 SplitMode.BY_ITEM -> SplitCalculator.itemTotal(s.items)
@@ -342,7 +425,10 @@ class ScanViewModel(
                 shares = shares,
                 payments = defaultPaymentForTotal(s, total),
                 allocationError = null,
-                amountError = null
+                amountError = amountCentsValidationError(
+                    total,
+                    allowZero = true
+                )
             )
         }
     }
@@ -364,17 +450,10 @@ class ScanViewModel(
             else -> null
         }
 
-        val amountError = when {
-            s.amount.isBlank() ->
-                "Enter the total amount"
-
-            cents == null ->
-                "Use a number like 12.50"
-
-            cents <= 0L ->
-                "Amount must be more than 0"
-
-            else -> null
+        val amountError = if (s.amount.isBlank()) {
+            "Enter the total amount"
+        } else {
+            amountValidationError(s.amount)
         }
 
         val group = s.selectedGroup
@@ -400,6 +479,14 @@ class ScanViewModel(
             }
             return
         }
+        if (s.editorValidationError != null) {
+            _state.update {
+                it.copy(
+                    allocationError = s.editorValidationError
+                )
+            }
+            return
+        }
 
         val validGroup = group ?: return
         val total = cents ?: return
@@ -412,7 +499,7 @@ class ScanViewModel(
                 s.items.isNotEmpty() &&
                         s.items.all { item ->
                             item.name.isNotBlank() &&
-                                    item.totalCents > 0L &&
+                                    item.totalCents in 1L..MAX_AMOUNT_CENTS &&
                                     item.assignedMemberIds.isNotEmpty() &&
                                     item.assignedMemberIds.distinct().size ==
                                     item.assignedMemberIds.size &&
@@ -478,7 +565,9 @@ class ScanViewModel(
                 return false
             }
 
-            if (values.values.any { it < 0L }) {
+            if (values.values.any {
+                    it !in 0L..MAX_AMOUNT_CENTS
+                }) {
                 return false
             }
 
@@ -490,10 +579,24 @@ class ScanViewModel(
                 return false
             }
 
-            return sum == total
+            return sum == total && sum <= MAX_AMOUNT_CENTS
         }
 
         val allocationError = when {
+            paymentValues.values.any { it < 0L } ->
+                "Payments cannot be negative"
+
+            shareValues.values.any { it < 0L } ->
+                "Shares cannot be negative"
+
+            paymentValues.values.any { it > MAX_AMOUNT_CENTS } ||
+                    paymentValues.values.sum() > MAX_AMOUNT_CENTS ->
+                "Payments cannot exceed €10,000.00"
+
+            shareValues.values.any { it > MAX_AMOUNT_CENTS } ||
+                    shareValues.values.sum() > MAX_AMOUNT_CENTS ->
+                "Shares cannot exceed €10,000.00"
+
             !validAllocation(paymentValues) ->
                 "Payments must add up to the receipt total"
 

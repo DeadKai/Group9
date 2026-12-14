@@ -39,8 +39,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.layout.ContentScale
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.pouch.domain.Group
+import com.pouch.R
 import com.pouch.domain.formatMoney
 import com.pouch.ui.common.ErrorView
 import com.pouch.ui.common.LoadingView
@@ -105,7 +110,22 @@ private fun GroupList(
         item(span = { GridItemSpan(maxLineSpan) }) {
             val colors = MaterialTheme.colorScheme
             Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                Text("Pouch", style = MaterialTheme.typography.headlineSmall)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Image(
+                        painter = painterResource(id = R.drawable.pouch_logo),
+                        contentDescription = "Pouch logo",
+                        modifier = Modifier.size(48.dp),
+                        contentScale = ContentScale.Fit
+                    )
+
+                    Text(
+                        text = "Pouch",
+                        style = MaterialTheme.typography.headlineSmall
+                    )
+                }
                 Column(
                     Modifier.fillMaxWidth().clip(MaterialTheme.shapes.large)
                         .background(colors.primaryContainer)

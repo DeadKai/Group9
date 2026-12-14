@@ -13,6 +13,8 @@ import com.pouch.domain.Settlement
 import com.pouch.domain.SplitCalculator
 import com.pouch.domain.User
 import com.pouch.domain.ReceiptItem
+import com.pouch.domain.MAX_AMOUNT_CENTS
+import com.pouch.domain.amountCentsValidationError
 import com.pouch.ui.common.SuccessController
 import com.pouch.ui.common.UiState
 import com.pouch.ui.common.showErrorAndRetry
@@ -183,6 +185,56 @@ class GroupViewModel(
         items: List<ReceiptItem>,
         onSaved: () -> Unit
     ) {
+        val amountError = amountCentsValidationError(amountCents)
+
+        if (amountError != null) {
+            _message.value = amountError
+            return
+        }
+
+        if (payments.any {
+                amountCentsValidationError(
+                    it.amountCents,
+                    allowZero = true
+                ) != null
+            }) {
+            _message.value = "Invalid payment amount"
+            return
+        }
+
+        if (shares.any {
+                amountCentsValidationError(
+                    it.amountCents,
+                    allowZero = true
+                ) != null
+            }) {
+            _message.value = "Invalid share amount"
+            return
+        }
+
+        if (payments.sumOf { it.amountCents } > MAX_AMOUNT_CENTS) {
+            _message.value = "Payments cannot exceed €10,000.00"
+            return
+        }
+
+        if (shares.sumOf { it.amountCents } > MAX_AMOUNT_CENTS) {
+            _message.value = "Shares cannot exceed €10,000.00"
+            return
+        }
+
+        if (splitMode == SplitMode.BY_ITEM) {
+            if (items.any {
+                    amountCentsValidationError(it.totalCents) != null
+                }) {
+                _message.value = "Invalid item price"
+                return
+            }
+
+            if (items.sumOf { it.totalCents } > MAX_AMOUNT_CENTS) {
+                _message.value = "Combined item total cannot exceed €10,000.00"
+                return
+            }
+        }
         viewModelScope.launch {
             try {
                 repository.updateReceipt(

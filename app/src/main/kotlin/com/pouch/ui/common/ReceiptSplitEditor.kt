@@ -28,24 +28,19 @@ import com.pouch.domain.Member
 import com.pouch.domain.MemberAmount
 import com.pouch.domain.ReceiptItem
 import com.pouch.domain.SplitMode
+import com.pouch.domain.MAX_AMOUNT_CENTS
+import com.pouch.domain.MAX_AMOUNT_ERROR
+import com.pouch.domain.amountValidationError
+import com.pouch.domain.amountCentsValidationError
+import com.pouch.domain.parseValidatedAmount
 import java.math.BigDecimal
 
 fun parseCents(value: String): Long? {
-    val normalized = value.trim().replace(',', '.')
-
-    if (!Regex("""\d{1,9}(\.\d{1,2})?""").matches(normalized)) {
-        return null
-    }
-
-    return try {
-        BigDecimal(normalized)
-            .movePointRight(2)
-            .longValueExact()
-    } catch (_: Exception) {
-        null
-    }
+    return parseValidatedAmount(
+        value = value,
+        allowZero = true
+    )
 }
-
 fun centsText(cents: Long): String =
     BigDecimal.valueOf(cents, 2).toPlainString()
 
@@ -55,25 +50,42 @@ fun validateAllocations(
     entries: Map<String, String>,
     label: String
 ): Pair<List<MemberAmount>?, String?> {
+
+    val totalError = amountCentsValidationError(total)
+
+    if (totalError != null) {
+        return null to totalError
+    }
+
     val amounts = mutableListOf<MemberAmount>()
 
     for (member in members) {
         val text = entries[member.id].orEmpty()
 
-        val cents = if (text.isBlank()) {
-            0L
-        } else {
-            parseCents(text)
+        val normalized = text.ifBlank { "0" }
+
+        val error = amountValidationError(
+            normalized,
+            allowZero = true
+        )
+
+        if (error != null) {
+            return null to "${member.name}: $error"
         }
 
-        if (cents == null) {
-            return null to "Invalid $label for ${member.name}"
-        }
+        val cents = parseCents(normalized)
+            ?: return null to "Invalid $label for ${member.name}"
 
         amounts += MemberAmount(member.id, cents)
     }
 
-    if (amounts.sumOf { it.amountCents } != total) {
+    val sum = amounts.sumOf { it.amountCents }
+
+    if (sum > MAX_AMOUNT_CENTS) {
+        return null to MAX_AMOUNT_ERROR
+    }
+
+    if (sum != total) {
         return null to "$label must add up to ${centsText(total)} €"
     }
 
@@ -92,8 +104,49 @@ fun ReceiptSplitEditor(
     items: List<ReceiptItem> = emptyList(),
     onSaveItem: (String?, String, Long, List<String>) -> Unit =
         { _, _, _, _ -> },
-    onRemoveItem: (String) -> Unit = {}
+    onRemoveItem: (String) -> Unit = {},
+    onValidationErrorChange: (String?) -> Unit = {}
 ) {
+    var fieldErrors by remember {
+        mutableStateOf<Map<String, String>>(emptyMap())
+    }
+
+    val paidTotal = payments.values.sum()
+    val splitTotal = shares.values.sum()
+
+    val activeFieldErrors = fieldErrors.filterKeys { key ->
+        key.startsWith("payment:") ||
+                (splitMode == SplitMode.CUSTOM &&
+                        key.startsWith("share:"))
+    }
+
+    val validationError = when {
+        activeFieldErrors.isNotEmpty() ->
+            activeFieldErrors.values.first()
+
+        totalCents > MAX_AMOUNT_CENTS ->
+            MAX_AMOUNT_ERROR
+
+        paidTotal > MAX_AMOUNT_CENTS ->
+            "Payments cannot exceed €10,000.00"
+
+        splitTotal > MAX_AMOUNT_CENTS ->
+            "Shares cannot exceed €10,000.00"
+
+        else -> null
+    }
+
+    LaunchedEffect(validationError) {
+        onValidationErrorChange(validationError)
+    }
+
+    fun updateFieldError(key: String, error: String?) {
+        fieldErrors = if (error == null) {
+            fieldErrors - key
+        } else {
+            fieldErrors + (key to error)
+        }
+    }
     Column(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
@@ -109,6 +162,12 @@ fun ReceiptSplitEditor(
                 onAmountChange = { amount ->
                     onPaymentsChange(
                         payments + (member.id to amount)
+                    )
+                },
+                onErrorChange = { error ->
+                    updateFieldError(
+                        "payment:${member.id}",
+                        error
                     )
                 }
             )
@@ -154,7 +213,15 @@ fun ReceiptSplitEditor(
                     amountCents = shares[member.id] ?: 0L,
                     enabled = splitMode == SplitMode.CUSTOM,
                     onAmountChange = { amount ->
-                        onSharesChange(shares + (member.id to amount))
+                        onSharesChange(
+                            shares + (member.id to amount)
+                        )
+                    },
+                    onErrorChange = { error ->
+                        updateFieldError(
+                            "share:${member.id}",
+                            error
+                        )
                     }
                 )
             }
@@ -281,22 +348,27 @@ fun ReceiptSplitEditor(
             OutlinedTextField(
                 value = itemPrice,
                 onValueChange = { value ->
-                    if (
-                        value.isEmpty() ||
-                        value.matches(
-                            Regex("""\d*([.,]\d{0,2})?""")
-                        )
-                    ) {
-                        itemPrice = value
-                        itemError = null
-                    }
+                    itemPrice = value
+                    itemError = null
                 },
                 label = { Text("Price (€)") },
                 keyboardOptions = KeyboardOptions(
                     keyboardType = KeyboardType.Decimal
                 ),
                 singleLine = true,
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier.fillMaxWidth(),
+                isError = itemPrice.isNotBlank() &&
+                        amountValidationError(itemPrice) != null,
+                supportingText = {
+                    if (itemPrice.isNotBlank()) {
+                        amountValidationError(itemPrice)?.let {
+                            Text(
+                                text = it,
+                                color = MaterialTheme.colorScheme.error
+                            )
+                        }
+                    }
+                }
             )
 
             Text(
@@ -339,15 +411,29 @@ fun ReceiptSplitEditor(
 
             Button(
                 onClick = {
-                    val price = parseCents(itemPrice)
+                    val priceError = amountValidationError(itemPrice)
+                    val price = parseValidatedAmount(itemPrice)
+
+                    val existingTotal = items
+                        .filterNot { it.id == editingItemId }
+                        .sumOf { it.totalCents }
 
                     when {
                         itemName.isBlank() -> {
                             itemError = "Enter an item name"
                         }
 
-                        price == null || price <= 0L -> {
+                        priceError != null -> {
+                            itemError = priceError
+                        }
+
+                        price == null -> {
                             itemError = "Enter a valid price"
+                        }
+
+                        existingTotal + price > MAX_AMOUNT_CENTS -> {
+                            itemError =
+                                "Combined item total cannot exceed €10,000.00"
                         }
 
                         selectedMembers.isEmpty() -> {
@@ -387,13 +473,15 @@ fun ReceiptSplitEditor(
             }
         }
 
-
-        val paidTotal = payments.values.sum()
-        val splitTotal = shares.values.sum()
-
         Text("Receipt total: ${centsText(totalCents)} €")
         Text("Paid total: ${centsText(paidTotal)} €")
         Text("Split total: ${centsText(splitTotal)} €")
+                validationError?.let {
+                    Text(
+                        text = it,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
 
         if (paidTotal != totalCents) {
             Text(
@@ -410,61 +498,79 @@ fun ReceiptSplitEditor(
         }
     }
 }
-
-
-
-@Composable
-private fun AmountField(
-    label: String,
-    amountCents: Long,
-    enabled: Boolean = true,
-    onAmountChange: (Long) -> Unit
-) {
-    var input by remember(label) {
-        mutableStateOf(centsText(amountCents))
-    }
-
-    var lastReported by remember(label) {
-        mutableStateOf(amountCents)
-    }
-
-    LaunchedEffect(amountCents) {
-        if (amountCents != lastReported) {
-            input = centsText(amountCents)
-            lastReported = amountCents
-        }
-    }
-
-    OutlinedTextField(
-        value = input,
-        enabled = enabled,
-        onValueChange = { value ->
-            if (
-                value.isEmpty() ||
-                value.matches(
-                    Regex("""\d*([.,]\d{0,2})?""")
-                )
+            @Composable
+            private fun AmountField(
+                label: String,
+                amountCents: Long,
+                enabled: Boolean = true,
+                onAmountChange: (Long) -> Unit,
+                onErrorChange: (String?) -> Unit = {}
             ) {
-                input = value
+                var input by remember(label) {
+                    mutableStateOf(centsText(amountCents))
+                }
 
-                val parsed = if (value.isEmpty()) {
-                    0L
+                var lastReported by remember(label) {
+                    mutableStateOf(amountCents)
+                }
+
+                val error = if (enabled) {
+                    amountValidationError(
+                        value = input.ifBlank { "0" },
+                        allowZero = true
+                    )
                 } else {
-                    parseCents(value)
+                    null
                 }
 
-                if (parsed != null) {
-                    lastReported = parsed
-                    onAmountChange(parsed)
+                LaunchedEffect(amountCents, enabled) {
+                    if (amountCents != lastReported || !enabled) {
+                        input = centsText(amountCents)
+                        lastReported = amountCents
+                    }
                 }
+
+                LaunchedEffect(error) {
+                    onErrorChange(error)
+                }
+
+                OutlinedTextField(
+                    value = input,
+                    enabled = enabled,
+                    onValueChange = { value ->
+                        input = value
+
+                        val normalized = value.ifBlank { "0" }
+
+                        val currentError = amountValidationError(
+                            normalized,
+                            allowZero = true
+                        )
+
+                        onErrorChange(currentError)
+
+                        val parsed = parseCents(normalized)
+
+                        if (parsed != null) {
+                            lastReported = parsed
+                            onAmountChange(parsed)
+                        }
+                    },
+                    label = { Text(label) },
+                    suffix = { Text("€") },
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Decimal
+                    ),
+                    isError = error != null,
+                    supportingText = {
+                        error?.let {
+                            Text(
+                                text = it,
+                                color = MaterialTheme.colorScheme.error
+                            )
+                        }
+                    },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
-        },
-        label = { Text(label) },
-        suffix = { Text("€") },
-        keyboardOptions = KeyboardOptions(
-            keyboardType = KeyboardType.Decimal
-        ),
-        singleLine = true,
-        modifier = Modifier.fillMaxWidth()
-    )
-}

@@ -14,6 +14,10 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.Image
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.layout.ContentScale
+import com.pouch.R
 import com.pouch.ui.common.LoadingButton
 
 /** Signs in to Pouch or creates an account with a display name. */
@@ -38,11 +42,21 @@ fun AuthScreen(viewModel: AuthViewModel) {
         verticalArrangement = Arrangement.spacedBy(22.dp),
     ) {
         Column(Modifier.widthIn(max = 440.dp).fillMaxWidth().padding(horizontal = 12.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Surface(shape = MaterialTheme.shapes.medium, color = colors.primary) {
-                    Box(Modifier.size(36.dp), contentAlignment = Alignment.Center) { Text("P") }
-                }
-                Text("Pouch", style = MaterialTheme.typography.titleMedium)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Image(
+                    painter = painterResource(id = R.drawable.pouch_logo),
+                    contentDescription = "Pouch logo",
+                    modifier = Modifier.size(48.dp),
+                    contentScale = ContentScale.Fit
+                )
+
+                Text(
+                    text = "Pouch",
+                    style = MaterialTheme.typography.titleMedium
+                )
             }
 
         }
