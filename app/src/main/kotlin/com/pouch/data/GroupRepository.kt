@@ -7,6 +7,7 @@ import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.Source
 import com.pouch.domain.Group
 import com.pouch.domain.Member
+import com.pouch.domain.MemberNames
 import com.pouch.domain.Receipt
 import com.pouch.domain.MemberAmount
 import com.pouch.domain.SplitMode
@@ -136,21 +137,35 @@ class GroupRepository(
         group.withNewMember(Member(newId(), trimmed))
     }
 
-    /** Gives a selected friend access without assigning them another participant's expenses. */
-    suspend fun addFriend(groupId: String, friend: User) = updateGroup(groupId) { group ->
+    /**
+     * Gives a selected friend access to the group.
+     * [linkToMemberId]: a member without an account who is the same person. The friend's account is
+     * attached to that member, so their receipts and balance stay in one place.
+     * Otherwise the friend gets their own member with a name nobody else in the group has.
+     */
+    suspend fun addFriend(groupId: String, friend: User, linkToMemberId: String? = null) = updateGroup(groupId) { group ->
         require(group.createdByUserId.isNotEmpty() && canManage(group)) {
             "Only the group owner can share this group"
         }
         require(friend.uid.isNotBlank() && friend.uid !in group.memberUserIds) {
             "This account is already in the group"
         }
-        val name = friend.fullName.ifBlank { "Pouch user" }
         val memberId = "account:${friend.uid}"
         val existing = group.members.firstOrNull { it.id == memberId }
-        val updated = if (existing == null) {
-            group.withNewMember(Member(memberId, name, friend.uid))
-        } else {
-            group.copy(members = group.members.map {
+        val updated = when {
+            linkToMemberId != null -> {
+                val target = group.members.firstOrNull { it.id == linkToMemberId && it.userId == null }
+                    ?: error("This member can no longer be linked")
+                group.copy(members = group.members.map {
+                    if (it.id == target.id) it.copy(userId = friend.uid) else it
+                })
+            }
+            existing == null -> {
+                // A second "Anna" would make balances ambiguous, so the name is made unique.
+                val name = MemberNames.unique(friend.fullName, friend.email, group.members)
+                group.withNewMember(Member(memberId, name, friend.uid))
+            }
+            else -> group.copy(members = group.members.map {
                 if (it.id == memberId) it.copy(userId = friend.uid) else it
             })
         }

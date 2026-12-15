@@ -25,6 +25,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.InputChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -50,7 +51,12 @@ fun CreateGroupSheet(
     viewModel: CreateGroupViewModel = pouchViewModel { CreateGroupViewModel(it.groupRepository, it.success) },
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    // While the group is being saved the sheet can't be closed (swipe down, tap outside, Back).
+    // Closing mid-save used to leave the result behind, and the next "New group" jumped to that group.
+    val sheetState = rememberModalBottomSheetState(
+        skipPartiallyExpanded = true,
+        confirmValueChange = { target -> target != SheetValue.Hidden || !viewModel.state.value.isSaving },
+    )
 
     LaunchedEffect(state.createdGroupId) {
         state.createdGroupId?.let { id ->
@@ -60,7 +66,12 @@ fun CreateGroupSheet(
     }
 
     ModalBottomSheet(
-        onDismissRequest = { viewModel.reset(); onDismiss() },
+        onDismissRequest = {
+            if (!viewModel.state.value.isSaving) {
+                viewModel.reset()
+                onDismiss()
+            }
+        },
         sheetState = sheetState,
     ) {
         Column(

@@ -19,6 +19,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.ExitToApp
+import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material3.AlertDialog
@@ -45,6 +46,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.pouch.data.formatBytes
 import com.pouch.ui.common.BackTopBar
 import com.pouch.ui.common.pouchViewModel
 import com.pouch.ui.theme.PouchColors
@@ -54,13 +56,16 @@ fun SettingsScreen(
     onBack: () -> Unit,
     onSignOut: () -> Unit,
     onProfile: () -> Unit,
-    viewModel: SettingsViewModel = pouchViewModel { SettingsViewModel(it.authRepository) },
+    viewModel: SettingsViewModel = pouchViewModel { SettingsViewModel(it.authRepository, it.cache, it.success) },
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val cacheBytes by viewModel.cacheBytes.collectAsStateWithLifecycle()
+    val clearingCache by viewModel.clearingCache.collectAsStateWithLifecycle()
     val context = LocalContext.current
 
     var showSignOutDialog by rememberSaveable { mutableStateOf(false) }
     var showHelp by rememberSaveable { mutableStateOf(false) }
+    var showClearCacheDialog by rememberSaveable { mutableStateOf(false) }
 
     val versionName = remember {
         try {
@@ -84,6 +89,19 @@ fun SettingsScreen(
                 title = "Personal information",
                 subtitle = "View and update your details",
                 onClick = onProfile,
+                trailing = { Chevron() },
+            )
+
+            SectionLabel("Storage")
+            SettingsCard(
+                icon = Icons.Outlined.Delete,
+                title = "Delete cache",
+                subtitle = when {
+                    clearingCache -> "Deleting…"
+                    cacheBytes == null -> "Receipt photos and temporary files"
+                    else -> "Receipt photos and temporary files · ${cacheBytes!!.formatBytes()}"
+                },
+                onClick = { if (!clearingCache) showClearCacheDialog = true },
                 trailing = { Chevron() },
             )
 
@@ -120,6 +138,30 @@ fun SettingsScreen(
     }
     if (showHelp) {
         HelpSheet(onDismiss = { showHelp = false })
+    }
+
+    if (showClearCacheDialog) {
+        AlertDialog(
+            onDismissRequest = { showClearCacheDialog = false },
+            title = { Text("Delete cache?") },
+            text = {
+                Text(
+                    "This deletes all saved receipt photos and other temporary files" +
+                        (cacheBytes?.let { " (${it.formatBytes()})" } ?: "") + ". " +
+                        "The photos can't be recovered, and a receipt you are scanning right now will be lost.\n\n" +
+                        "Your groups, receipts and balances are not affected."
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    showClearCacheDialog = false
+                    viewModel.clearCache()
+                }) { Text("Delete", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearCacheDialog = false }) { Text("Cancel") }
+            },
+        )
     }
 
     if (showSignOutDialog) {

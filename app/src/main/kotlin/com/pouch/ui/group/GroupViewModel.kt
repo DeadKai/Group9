@@ -8,6 +8,7 @@ import com.pouch.domain.Group
 import com.pouch.domain.MemberAmount
 import com.pouch.domain.SplitMode
 import com.pouch.domain.Member
+import com.pouch.domain.MemberNames
 import com.pouch.domain.Receipt
 import com.pouch.domain.Settlement
 import com.pouch.domain.SplitCalculator
@@ -81,14 +82,32 @@ class GroupViewModel(
         }
     }
 
-    /** Shares the group and closes the picker once Firestore confirms the change. */
-    fun addFriend(friend: User, onAdded: () -> Unit) {
+    /**
+     * A member without an account who has the friend's name (e.g. a manually added "Anna"),
+     * so the screen can ask whether it is the same person. null = no clash.
+     */
+    fun sameNameMember(friend: User): Member? {
+        val group = (state.value as? UiState.Success)?.data?.group ?: return null
+        return MemberNames.linkCandidate(friend.fullName, group.members)
+            ?.takeIf { it.id != group.members.firstOrNull()?.id }   // never the owner
+    }
+
+    /**
+     * Shares the group and closes the picker once Firestore confirms the change.
+     * [linkToMemberId]: attach the friend to this existing member instead of adding a new one.
+     */
+    fun addFriend(friend: User, linkToMemberId: String? = null, onAdded: () -> Unit) {
         if (_sharing.value) return
         _sharing.value = true
         viewModelScope.launch {
             try {
-                repository.addFriend(groupId, friend)
-                success.show("Member added", "${friend.fullName.ifBlank { "Your friend" }} joined the group")
+                repository.addFriend(groupId, friend, linkToMemberId)
+                val friendName = friend.fullName.ifBlank { "Your friend" }
+                if (linkToMemberId != null) {
+                    success.show("Member linked", "$friendName now shares this group with their receipts")
+                } else {
+                    success.show("Member added", "$friendName joined the group")
+                }
                 onAdded()
             } catch (failure: CancellationException) {
                 throw failure

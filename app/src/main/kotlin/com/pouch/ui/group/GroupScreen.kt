@@ -92,6 +92,8 @@ fun GroupScreen(
     var receiptToDelete by remember { mutableStateOf<Receipt?>(null) }
     var receiptToEditId by rememberSaveable { mutableStateOf(initialReceiptId) }
     var confirmDeleteGroup by remember { mutableStateOf(false) }
+    // Friend whose name matches a member without an account: ask if it is the same person.
+    var friendToConfirm by remember { mutableStateOf<Pair<User, Member>?>(null) }
 
     LaunchedEffect(message) { message?.let { snackbar.showSnackbar(it); viewModel.messageShown() } }
 
@@ -181,11 +183,44 @@ fun GroupScreen(
             sharing = sharing,
             onDismiss = { showAddMember = false },
             onRetry = viewModel::loadFriends,
-            onAddFriend = { friend -> viewModel.addFriend(friend) { showAddMember = false } },
+            onAddFriend = { friend ->
+                val sameName = viewModel.sameNameMember(friend)
+                if (sameName != null) {
+                    friendToConfirm = friend to sameName
+                } else {
+                    viewModel.addFriend(friend) { showAddMember = false }
+                }
+            },
             onAddName = { name ->
                 val error = viewModel.addMember(name)
                 if (error == null) showAddMember = false
                 error
+            },
+        )
+    }
+
+    friendToConfirm?.let { (friend, member) ->
+        AlertDialog(
+            onDismissRequest = { friendToConfirm = null },
+            title = { Text("Is this the same ${member.name}?") },
+            text = {
+                Text(
+                    "\"${member.name}\" is already in this group without an account. " +
+                        "Link your friend to that member to keep their receipts and balance together, " +
+                        "or add them as a separate person with a different name."
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    friendToConfirm = null
+                    viewModel.addFriend(friend, linkToMemberId = member.id) { showAddMember = false }
+                }) { Text("Same person") }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    friendToConfirm = null
+                    viewModel.addFriend(friend) { showAddMember = false }
+                }) { Text("Add separately") }
             },
         )
     }
