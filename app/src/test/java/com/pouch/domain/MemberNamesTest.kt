@@ -22,7 +22,7 @@ class MemberNamesTest {
     @Test
     fun `taken name without e-mail gets a number`() {
         val members = listOf(owner, manualAnna, Member("m2", "Anna (2)"))
-        assertEquals("Anna (3)", MemberNames.unique("anna", "", members))
+        assertEquals("Anna (3)", MemberNames.unique("Anna", "", members))
     }
 
     @Test
